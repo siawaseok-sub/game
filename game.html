@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>狩り＆販売ゲーム</title>
+    <style>
+        body {
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #333;
+            color: white;
+            font-family: sans-serif;
+            flex-direction: column;
+        }
+        canvas {
+            background-color: #55a846; /* 草原の色 */
+            border: 4px solid #fff;
+            box-shadow: 0 0 10px rgba(0,0,0,0.5);
+        }
+        .instructions {
+            margin-top: 10px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    
+    <div class="instructions">
+        移動: <b>WASD または 矢印キー</b> ｜ 攻撃: <b>スペースキー</b> ｜ 肉を販売エリアに置く: <b>Zキー</b>
+    </div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // キー入力の管理
+    const keys = {};
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+
+    // ゲームの定数
+    const FENCE_X = 250;
+    const FENCE_WIDTH = 10;
+    const GATE_TOP = 250;
+    const GATE_BOTTOM = 350;
+
+    // プレイヤー
+    const player = {
+        x: 100, y: 300, radius: 15, speed: 4, 
+        meatCount: 0, money: 0, attackTimer: 0
+    };
+
+    // リスト
+    const bears = [];
+    const meats = [];        // ドロップした肉
+    const droppedMeats = []; // 売り場に置いた肉
+    const bots = [];
+    const coins = [];
+
+    // くまの初期配置
+    function spawnBear() {
+        bears.push({
+            x: FENCE_X + FENCE_WIDTH + 20 + Math.random() * (800 - FENCE_X - 40),
+            y: 20 + Math.random() * 560,
+            radius: 12,
+            speed: 0.5 + Math.random() * 1,
+            dx: Math.random() < 0.5 ? 1 : -1,
+            dy: Math.random() < 0.5 ? 1 : -1,
+            changeDirTimer: 0
+        });
+    }
+    for(let i = 0; i < 30; i++) spawnBear();
+
+    // 衝突判定（壁とフェンス）
+    function checkBoundaryAndFence(obj, oldX, oldY) {
+        // 画面端
+        if (obj.x - obj.radius < 0) obj.x = obj.radius;
+        if (obj.x + obj.radius > 800) obj.x = 800 - obj.radius;
+        if (obj.y - obj.radius < 0) obj.y = obj.radius;
+        if (obj.y + obj.radius > 600) obj.y = 600 - obj.radius;
+
+        // フェンスの判定
+        let inFenceX = obj.x + obj.radius > FENCE_X && obj.x - obj.radius < FENCE_X + FENCE_WIDTH;
+        if (inFenceX) {
+            // ゲートの外なら通れない
+            if (obj.y - obj.radius < GATE_TOP || obj.y + obj.radius > GATE_BOTTOM) {
+                obj.x = oldX; // X方向の移動をキャンセル
+                // それでもめり込む場合はYもキャンセル
+                let stillInFence = obj.x + obj.radius > FENCE_X && obj.x - obj.radius < FENCE_X + FENCE_WIDTH;
+                if(stillInFence) obj.y = oldY; 
+            }
+        }
+    }
+
+    // 距離を測る関数
+    function getDistance(x1, y1, x2, y2) {
+        return Math.hypot(x2 - x1, y2 - y1);
+    }
+
+    // メインループ
+    function update() {
+        // --- プレイヤーの移動 ---
+        let oldX = player.x;
+        let oldY = player.y;
+
+        if (keys['ArrowUp'] || keys['KeyW']) player.y -= player.speed;
+        if (keys['ArrowDown'] || keys['KeyS']) player.y += player.speed;
+        if (keys['ArrowLeft'] || keys['KeyA']) player.x -= player.speed;
+        if (keys['ArrowRight'] || keys['KeyD']) player.x += player.speed;
+
+        checkBoundaryAndFence(player, oldX, oldY);
+
+        // --- 攻撃 ---
+        if (player.attackTimer > 0) player.attackTimer--;
+        if (keys['Space'] && player.attackTimer === 0) {
+            player.attackTimer = 20; // クールダウン
+            // くまへの当たり判定
+            for (let i = bears.length - 1; i >= 0; i--) {
+                if (getDistance(player.x, player.y, bears[i].x, bears[i].y) < 40) {
+                    // 肉をドロップ
+                    meats.push({ x: bears[i].x, y: bears[i].y });
+                    bears.splice(i, 1);
+                    // 新しいくまを補充
+                    setTimeout(spawnBear, 2000); 
+                }
+            }
+        }
+
+        // --- 肉の回収 (狩り場) ---
+        for (let i = meats.length - 1; i >= 0; i--) {
+            if (getDistance(player.x, player.y, meats[i].x, meats[i].y) < 20) {
+                player.meatCount++;
+                meats.splice(i, 1);
+            }
+        }
+
+        // --- お金の回収 ---
+        for (let i = coins.length - 1; i >= 0; i--) {
+            if (getDistance(player.x, player.y, coins[i].x, coins[i].y) < 20) {
+                player.money += 100;
+                coins.splice(i, 1);
+            }
+        }
+
+        // --- 肉を置く (Zキー) ---
+        if (keys['KeyZ'] && player.meatCount > 0 && player.x < FENCE_X) {
+            keys['KeyZ'] = false; // 連続置き防止
+            player.meatCount--;
+            droppedMeats.push({ x: player.x, y: player.y });
+        }
+
+        // --- くまの移動 ---
+        bears.forEach(bear => {
+            bear.changeDirTimer--;
+            if (bear.changeDirTimer <= 0) {
+                bear.dx = (Math.random() - 0.5) * 2;
+                bear.dy = (Math.random() - 0.5) * 2;
+                bear.changeDirTimer = 30 + Math.random() * 60;
+            }
+            let bOldX = bear.x;
+            let bOldY = bear.y;
+            bear.x += bear.dx * bear.speed;
+            bear.y += bear.dy * bear.speed;
+            checkBoundaryAndFence(bear, bOldX, bOldY);
+        });
+
+        // --- Botの生成と処理 ---
+        // 売り場に肉があれば、確率でBotが左端からやってくる
+        if (droppedMeats.length > 0 && Math.random() < 0.02 && bots.length < droppedMeats.length) {
+            bots.push({
+                x: 0, 
+                y: 100 + Math.random() * 400,
+                radius: 12,
+                speed: 2,
+                targetMeat: null,
+                hasBought: false
+            });
+        }
+
+        for (let i = bots.length - 1; i >= 0; i--) {
+            let bot = bots[i];
+            
+            if (!bot.hasBought) {
+                // 肉をターゲットする
+                if (!bot.targetMeat && droppedMeats.length > 0) {
+                    bot.targetMeat = droppedMeats[0]; 
+                }
+
+                if (bot.targetMeat) {
+                    // 肉に向かって移動
+                    let dx = bot.targetMeat.x - bot.x;
+                    let dy = bot.targetMeat.y - bot.y;
+                    let dist = Math.hypot(dx, dy);
+                    
+                    if (dist < 5) {
+                        // 肉を買う
+                        bot.hasBought = true;
+                        coins.push({ x: bot.x, y: bot.y });
+                        // 肉をリストから削除
+                        let meatIndex = droppedMeats.indexOf(bot.targetMeat);
+                        if(meatIndex > -1) droppedMeats.splice(meatIndex, 1);
+                    } else {
+                        bot.x += (dx / dist) * bot.speed;
+                        bot.y += (dy / dist) * bot.speed;
+                    }
+                }
+            } else {
+                // 買ったら画面左外へ帰る
+                bot.x -= bot.speed;
+                if (bot.x < -20) {
+                    bots.splice(i, 1);
+                }
+            }
+        }
+    }
+
+    // 描画ループ
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // 販売エリアの背景色を少し変える
+        ctx.fillStyle = "#65b856";
+        ctx.fillRect(0, 0, FENCE_X, canvas.height);
+
+        // エリアのテキスト
+        ctx.fillStyle = "rgba(255,255,255,0.3)";
+        ctx.font = "30px sans-serif";
+        ctx.fillText("販売エリア", 50, 50);
+        ctx.fillText("狩り場", 500, 50);
+
+        // フェンスの描画
+        ctx.fillStyle = "#8b4513"; // 茶色
+        // 上半分のフェンス
+        ctx.fillRect(FENCE_X, 0, FENCE_WIDTH, GATE_TOP);
+        // 下半分のフェンス
+        ctx.fillRect(FENCE_X, GATE_BOTTOM, FENCE_WIDTH, canvas.height - GATE_BOTTOM);
+
+        // ゲートの目印（道）
+        ctx.fillStyle = "#d2b48c"; // 土の色
+        ctx.fillRect(FENCE_X - 20, GATE_TOP, FENCE_WIDTH + 40, GATE_BOTTOM - GATE_TOP);
+
+        // くまの描画
+        ctx.fillStyle = "#5c3a21";
+        bears.forEach(bear => {
+            ctx.beginPath();
+            ctx.arc(bear.x, bear.y, bear.radius, 0, Math.PI * 2);
+            ctx.fill();
+            // 耳
+            ctx.beginPath(); ctx.arc(bear.x - 8, bear.y - 8, 5, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(bear.x + 8, bear.y - 8, 5, 0, Math.PI * 2); ctx.fill();
+        });
+
+        // ドロップした肉の描画
+        ctx.fillStyle = "#ff4040";
+        meats.forEach(meat => {
+            ctx.fillRect(meat.x - 8, meat.y - 8, 16, 16);
+        });
+
+        // 売り場に置かれた肉の描画
+        ctx.fillStyle = "#ff4040";
+        droppedMeats.forEach(meat => {
+            ctx.fillRect(meat.x - 10, meat.y - 10, 20, 20);
+            ctx.strokeStyle = "white";
+            ctx.strokeRect(meat.x - 10, meat.y - 10, 20, 20);
+        });
+
+        // コイン（お金）の描画
+        ctx.fillStyle = "#ffd700"; // ゴールド
+        coins.forEach(coin => {
+            ctx.beginPath();
+            ctx.arc(coin.x, coin.y, 8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "#b8860b";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        });
+
+        // Bot（お客さん）の描画
+        ctx.fillStyle = "#aaaaaa";
+        bots.forEach(bot => {
+            ctx.beginPath();
+            ctx.arc(bot.x, bot.y, bot.radius, 0, Math.PI * 2);
+            ctx.fill();
+        });
+
+        // プレイヤーの描画
+        ctx.fillStyle = "#2a82e6";
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 攻撃時のエフェクト
+        if (player.attackTimer > 10) {
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, 40, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+
+        // HUD (ステータス表示)
+        ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+        ctx.fillRect(10, 10, 180, 80);
+        ctx.fillStyle = "white";
+        ctx.font = "20px sans-serif";
+        ctx.fillText("肉: " + player.meatCount + " 個", 20, 40);
+        ctx.fillStyle = "#ffd700";
+        ctx.fillText("お金: ¥" + player.money, 20, 75);
+    }
+
+    function loop() {
+        update();
+        draw();
+        requestAnimationFrame(loop);
+    }
+
+    // ゲーム開始
+    loop();
+</script>
+</body>
+</html>
